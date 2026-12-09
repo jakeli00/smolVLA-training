@@ -258,6 +258,27 @@ lerobot/.venv/bin/lerobot-train \
 
 `--rename_map` maps our camera name onto the camera slot SmolVLA was pretrained with. To train from a local copy, add `--dataset.root=data/lerobot/aoe_lane`. Run `trackio show` to watch the training curves locally.
 
+## Changelog
+
+A running log of changes to the data and training runs, newest first. Hugging Face dataset commits are on [`ditect-lab/ditect_aoe_lane`](https://huggingface.co/datasets/ditect-lab/ditect_aoe_lane/commits/main); the `v3.0` tag always points at the current version.
+
+### 2026-12-09: Split, state and stats changes, smoke tests
+
+**Data changes** (HF commit `dca8e6bb`, GitHub `10b32b4`)
+
+1. **Run-level train/val/test split** (`splits.json`). First draft (val 05, 15, 26, 33; test 10, 22, 30, 38) was rejected: its test set had 39% full-speed frames vs 17% overall (97th percentile of 5,000 random 4-run test sets) and no hard-left steering. Replaced with val 06, 14, 30, 32 and test 11, 22, 27, 34, picked by searching for the split whose slow/medium/fast speed mix, steering mean/spread and hard-left share match the full dataset (table under [Data splits](#data-splits)).
+2. **`observation.state` is now measured speed only.** Previous steering was removed because the steering command is unchanged from the previous frame 43% of the time, so copying it gave 0.002 rad test error with no camera. Only the parquet tables, `meta/info.json` and `meta/episodes` were rewritten; videos are unchanged. `convert_runs.py` was updated to produce the same state on a rebuild.
+3. **`meta/stats.json` recomputed from the train split only** (`compute_train_stats.py`, 79 episodes, 114,182 frames), so val and test runs don't affect normalization. Image stats are untouched since SmolVLA doesn't normalize images.
+
+**Smoke tests** (MacBook, Apple A18 Pro, MPS, batch 2, 20 steps, `lerobot/smolvla_base`)
+
+| Run | Setup | Train loss (step 5 → 20) | Val loss (step 10 / 20) | Result |
+|---|---|---|---|---|
+| `smoke_mac` | first-draft split, 2-value state | 4.00 → 1.14 | 0.75 / 0.46 | Pass: 83 train / 11 val episodes, checkpoint saved |
+| `smoke_mac2` | final split, speed-only state, train-only stats | 4.19 → 1.12 | 0.76 / 0.81 | Pass: 79 train / 11 val episodes, SmolVLA receives state as `(batch, 1)`, checkpoint saved |
+
+Twenty steps only checks that the pipeline runs end to end; the val loss at this point is noise.
+
 ## Notes
 
 - `/odom` reports speed with the opposite sign of the command, so the script negates it.

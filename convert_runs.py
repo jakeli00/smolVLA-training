@@ -50,7 +50,7 @@ if out.exists():
 
 features = {
 	"observation.images.front": {"dtype": "video", "shape": (480, 640, 3), "names": ["height", "width", "channels"]},
-	"observation.state": {"dtype": "float32", "shape": (2,), "names": ["speed_mps", "prev_steering_rad"]},
+	"observation.state": {"dtype": "float32", "shape": (1,), "names": ["speed_mps"]},
 	"action": {"dtype": "float32", "shape": (2,), "names": ["steering_rad", "speed_mps"]},
 }
 dataset = LeRobotDataset.create(
@@ -104,7 +104,6 @@ for files in sorted(raw.iterdir()):
 	odom_idx = np.searchsorted(odom_t, frame_times, side = "right") - 1
 	odom_idx = np.clip(odom_idx, 0, len(odom_t) - 1)
 	frame_odom_v = odom_v[odom_idx]
-	frame_prev_steer = np.concatenate(([frame_steer[0]], frame_steer[:-1]))
 
 	# Which episode each frame belongs to, -1 means skip (car stopped)
 	segments = moving_segments(frame_speed)
@@ -132,7 +131,7 @@ for files in sorted(raw.iterdir()):
 		img = np.rot90(img, 2)
 		img = cv2.resize(img, (640, 480), interpolation = cv2.INTER_AREA)
 		action = np.array([frame_steer[i], frame_speed[i]], dtype=np.float32)
-		state = np.array([frame_odom_v[i], frame_prev_steer[i]], dtype=np.float32)
+		state = np.array([frame_odom_v[i]], dtype=np.float32)
 
 		dataset.add_frame({
 			"observation.images.front": img,

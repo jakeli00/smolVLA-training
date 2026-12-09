@@ -34,7 +34,7 @@ It should print `102 episodes, 148371 frames`.
 | Step | Status |
 |---|---|
 | Convert raw runs to a LeRobot dataset | Done: 102 episodes, 148,371 frames (~82 min) from the AoE 2026 runs |
-| Fine-tune SmolVLA on the dataset | In progress |
+| Fine-tune SmolVLA on the dataset | Smoke-tested (20 steps on Mac); full GPU run next |
 | Closed-loop evaluation on the track | Planned |
 | Export for the Jetson (TensorRT) | Planned |
 
@@ -43,6 +43,8 @@ It should print `102 episodes, 148371 frames`.
 ```
 .
 ├── convert_runs.py        # raw ROS 2 runs -> LeRobot dataset
+├── splits.json            # train / val / test split, by run
+├── compute_train_stats.py # rewrites meta/stats.json from the train split only
 ├── conversion_guide.pdf   # write-up of the conversion (labeling sections are outdated)
 ├── lerobot/               # LeRobot, as a git submodule pinned to the version we use
 └── data/                  # not in git, download from Hugging Face (see "Data")
@@ -196,30 +198,57 @@ What the script does for each run:
 | Feature | Shape | Contents |
 |---|---|---|
 | `observation.images.front` | 480x640x3 | front camera |
-| `observation.state` | 2 | measured speed (m/s), previous steering (rad) |
+| `observation.state` | 1 | measured speed (m/s) from `/odom` |
 | `action` | 2 | steering (rad), speed (m/s) |
 | `task` | text | `"follow the lane"` (same for every frame) |
 
 The episode rules are the constants at the top of the script (`MIN_SPEED`, `MAX_GAP_S`, `MIN_EPISODE_S`). Changing them gives a different episode count.
 
-**e. (Optional) Publish a rebuilt dataset to the org.** This replaces the files on the Hub, so check with Jake first:
+The state is measured speed only. An earlier version also included the previous steering command, but steering is unchanged from the previous frame 43% of the time (mostly on straights), so copying it scored 0.002 rad test error without looking at the camera. Dropping it forces the policy to steer from the image.
+
+**e. Recompute the normalization stats from the train split only**, so val and test runs don't leak into normalization:
+
+```bash
+lerobot/.venv/bin/python compute_train_stats.py data/lerobot/aoe_lane
+```
+
+**f. (Optional) Publish a rebuilt dataset to the org.** This replaces the files on the Hub, so check with Jake first:
 
 ```bash
 lerobot/.venv/bin/python -c "from lerobot.datasets.lerobot_dataset import LeRobotDataset; \
 LeRobotDataset('ditect-lab/ditect_aoe_lane', root='data/lerobot/aoe_lane').push_to_hub(private=True, license=None)"
 ```
 
+### Data splits
+
+`splits.json` splits the 102 episodes **by run**, so no run appears in two splits (episodes from the same run share lighting and track position). Val and test runs were picked so each split has the same mix of speeds and steering as the whole dataset:
+
+| Split | Runs | Episodes | % frames | stopped / slow / medium / fast | mean speed | % hard left |
+|---|---|---|---|---|---|---|
+| Train | 29 runs | 79 | 77.0 | 1.5 / 23.4 / 50.2 / 24.8 % | 0.342 m/s | 1.0 |
+| Val | 06, 14, 30, 32 | 11 | 11.4 | 1.0 / 25.4 / 50.5 / 23.1 % | 0.339 m/s | 1.2 |
+| Test | 11, 22, 27, 34 | 12 | 11.7 | 1.1 / 22.6 / 51.5 / 24.8 % | 0.343 m/s | 1.9 |
+
+Speed bins are commanded speed: slow 0.05-0.25, medium 0.25-0.45, fast at least 0.45 m/s. Training gets `train_plus_val` (train episodes, then val). LeRobot's `--dataset.eval_split=0.117` holds out the last 11, which are exactly the val episodes, and reports their loss every `--eval_steps`. Test episodes are never passed to training and are scored once at the end.
+
+Test baselines to beat (no camera): predicting the train mean gives 0.117 rad steering and 0.145 m/s speed error; copying the steering from 1 s earlier gives 0.062 rad.
+
 ### 2. Fine-tune SmolVLA
 
 This is a starting command based on the [LeRobot SmolVLA guide](https://huggingface.co/docs/lerobot/smolvla). Tune the batch size and steps for your GPU.
 
 ```bash
+EPS=$(python3 -c "import json; print(json.dumps(json.load(open('splits.json'))['train_plus_val']).replace(' ', ''))")
 lerobot/.venv/bin/lerobot-train \
   --policy.path=lerobot/smolvla_base \
   --dataset.repo_id=ditect-lab/ditect_aoe_lane \
+  --dataset.episodes="$EPS" \
+  --dataset.eval_split=0.117 \
+  --eval_steps=1000 \
   --rename_map='{"observation.images.front": "observation.images.camera1"}' \
   --batch_size=64 \
   --steps=20000 \
+  --save_freq=2000 \
   --output_dir=outputs/train/smolvla_lane \
   --job_name=smolvla_lane \
   --policy.device=cuda \

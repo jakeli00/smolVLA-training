@@ -4,7 +4,7 @@
 set -euo pipefail
 
 sudo apt-get update -qq
-sudo apt-get install -y -qq ffmpeg tmux git build-essential
+sudo apt-get install -y -qq ffmpeg tmux git build-essential python3.12-dev
 
 curl -LsSf https://astral.sh/uv/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"

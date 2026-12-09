@@ -262,7 +262,15 @@ lerobot/.venv/bin/lerobot-train \
 
 A running log of changes to the data and training runs, newest first. Hugging Face dataset commits are on [`ditect-lab/ditect_aoe_lane`](https://huggingface.co/datasets/ditect-lab/ditect_aoe_lane/commits/main); the `v3.0` tag always points at the current version.
 
-### 2026-12-09: Split, state and stats changes, smoke tests
+### 2026-12-09: GCP GPU smoke test and full run started
+
+**Compute:** Google Cloud education credit ($100) on project `abstract-gizmo-517221-k3`. VM `smolvla-train`: Spot `g2-standard-8` (8 vCPU, 32 GB) + 1x NVIDIA L4 (23 GB), us-east1-c, Deep Learning VM image `common-cu129-ubuntu-2404-nvidia-580`, torch 2.11.0+cu128. On-demand L4 and T4 were out of capacity in every US zone, so this is a Spot VM: if Google reclaims it, it stops (disk kept) and training resumes from the last checkpoint. Columbia's org policy blocks public IPs, so the VM has none; it reaches GitHub/Hugging Face through Cloud NAT and is reached over IAP SSH. Setup is `gcp/setup_vm.sh`; training is `gcp/train.sh smoke|full`.
+
+| Run | Setup | Speed | Train loss | Val loss | Result |
+|---|---|---|---|---|---|
+| `smoke_20261209-2230` | L4, batch 32, 200 steps | 2.0 steps/s | 0.73 (step 20) → 0.39 (step 200) | 0.319 (step 100), 0.320 (step 200) | Pass, checkpoint saved |
+| `full_20261209-2235` | L4, batch 64, 20,000 steps, val every 1k, checkpoint every 2k | 1.09 s/step (~6 h) | in progress | in progress | Running |
+
 
 **Data changes** (HF commit `dca8e6bb`, GitHub `10b32b4`)
 

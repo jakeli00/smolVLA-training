@@ -10,9 +10,13 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 
 cd ~
-[ -d smolVLA-training ] || git clone --recurse-submodules https://github.com/jakeli00/smolVLA-training.git
+if [ -d smolVLA-training ]; then
+  git -C smolVLA-training pull -q && git -C smolVLA-training submodule update --init -q
+else
+  git clone --recurse-submodules https://github.com/jakeli00/smolVLA-training.git
+fi
 cd smolVLA-training/lerobot
-uv venv --python 3.12
+uv venv --python 3.12 --allow-existing
 uv pip install -e ".[core_scripts,training,smolvla]"
 cd ..
 

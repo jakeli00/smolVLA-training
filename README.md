@@ -34,7 +34,7 @@ It should print `102 episodes, 148371 frames`.
 | Step | Status |
 |---|---|
 | Convert raw runs to a LeRobot dataset | Done: 102 episodes, 148,371 frames (~82 min) from the AoE 2026 runs |
-| Fine-tune SmolVLA on the dataset | Smoke-tested (20 steps on Mac); full GPU run next |
+| Fine-tune SmolVLA on the dataset | Done: GCP L4 run, checkpoint at step 12,000 scored on the test runs (see Changelog) |
 | Closed-loop evaluation on the track | Planned |
 | Export for the Jetson (TensorRT) | Planned |
 
@@ -46,6 +46,7 @@ It should print `102 episodes, 148371 frames`.
 ├── splits.json            # train / val / test split, by run
 ├── compute_train_stats.py # rewrites meta/stats.json from the train split only
 ├── conversion_guide.pdf   # write-up of the conversion (labeling sections are outdated)
+├── gcp/                   # setup_vm.sh, train.sh (smoke|full), eval_test.py (offline scoring)
 ├── lerobot/               # LeRobot, as a git submodule pinned to the version we use
 └── data/                  # not in git, download from Hugging Face (see "Data")
     ├── raw/               # one folder per run (E1-1022-01 ... E1-1022-40)
@@ -262,6 +263,33 @@ lerobot/.venv/bin/lerobot-train \
 
 A running log of changes to the data and training runs, newest first. Hugging Face dataset commits are on [`ditect-lab/ditect_aoe_lane`](https://huggingface.co/datasets/ditect-lab/ditect_aoe_lane/commits/main); the `v3.0` tag always points at the current version.
 
+### 2026-12-10: Full run results and test score
+
+**Training.** `full_20261209-2235` was stopped at step 14,000 of 20,000 (7.9 passes over the train set, ~5 h). Validation loss was lowest at step 2,000 (0.283) and rose every check after that, while train loss kept falling. That pointed to overfitting, so the run was stopped.
+
+**Choosing the checkpoint.** The flow-matching loss turned out to be a poor guide. `gcp/eval_test.py` scores a checkpoint in real units: from each frame the model predicts the next 50 actions (~1.7 s), and we take the mean absolute error against what the driver actually sent. On the validation runs (every 20th frame), steering error kept improving long after the validation loss started rising:
+
+| Checkpoint | Val loss | Val steering MAE, 50-step chunk (rad) | Val steering MAE, first step (rad) | Val speed MAE, chunk (m/s) |
+|---|---|---|---|---|
+| 2,000 | 0.283 | 0.0418 | 0.031 | 0.051 |
+| 4,000 | 0.311 | 0.0411 | 0.028 | 0.051 |
+| 8,000 | 0.446 | 0.0357 | 0.022 | 0.054 |
+| 12,000 | 0.551 | **0.0351** | **0.020** | 0.054 |
+
+Step 12,000 was picked on validation steering error. The test runs were not used for this choice.
+
+**Test score** (checkpoint 12,000, test runs 11, 22, 27, 34, all 17,343 frames, scored once):
+
+| Predictor | Steering MAE, chunk (rad) | Steering MAE, first step (rad) | Speed MAE, chunk (m/s) | Speed MAE, first step (m/s) |
+|---|---|---|---|---|
+| **SmolVLA (camera + measured speed)** | **0.040** | 0.021 | 0.041 | 0.026 |
+| Train-set mean action (no input) | 0.123 | 0.124 | 0.098 | 0.099 |
+| Repeat the previous frame's command (no camera) | 0.053 | 0.002 | 0.023 | 0.002 |
+
+Over the 1.7 s chunk the model's steering error is 3x lower than the train mean and 23% lower than holding the last command. That gap is what the camera adds, since holding the last command can't anticipate turns. Holding the last command still wins on the very next step and on speed: the model never sees the previous command, and the driver rarely changes the speed setting within a run. These are offline numbers against recorded driving. Closed-loop performance on the track is the next check.
+
+The checkpoint (`checkpoints/012000/pretrained_model`), training log and eval JSONs are kept outside git (`outputs/`).
+
 ### 2026-12-09: GCP GPU smoke test and full run started
 
 **Compute:** Google Cloud education credit ($100) on project `abstract-gizmo-517221-k3`. VM `smolvla-train`: Spot `g2-standard-8` (8 vCPU, 32 GB) + 1x NVIDIA L4 (23 GB), us-east1-c, Deep Learning VM image `common-cu129-ubuntu-2404-nvidia-580`, torch 2.11.0+cu128. On-demand L4 and T4 were out of capacity in every US zone, so this is a Spot VM: if Google reclaims it, it stops (disk kept) and training resumes from the last checkpoint. Columbia's org policy blocks public IPs, so the VM has none; it reaches GitHub/Hugging Face through Cloud NAT and is reached over IAP SSH. Setup is `gcp/setup_vm.sh`; training is `gcp/train.sh smoke|full`.
@@ -269,7 +297,7 @@ A running log of changes to the data and training runs, newest first. Hugging Fa
 | Run | Setup | Speed | Train loss | Val loss | Result |
 |---|---|---|---|---|---|
 | `smoke_20261209-2230` | L4, batch 32, 200 steps | 2.0 steps/s | 0.73 (step 20) → 0.39 (step 200) | 0.319 (step 100), 0.320 (step 200) | Pass, checkpoint saved |
-| `full_20261209-2235` | L4, batch 64, 20,000 steps, val every 1k, checkpoint every 2k | 1.09 s/step (~6 h) | in progress | in progress | Running |
+| `full_20261209-2235` | L4, batch 64, 20,000 steps, val every 1k, checkpoint every 2k | 1.09 s/step | 0.188 (4k) → 0.061 (14k) | 0.283 (2k, lowest) → 0.589 (13k) | Stopped at step 14,000, see 2026-12-10 |
 
 
 **Data changes** (HF commit `dca8e6bb`, GitHub `10b32b4`)

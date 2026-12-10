@@ -34,7 +34,7 @@ It should print `102 episodes, 148371 frames`.
 | Step | Status |
 |---|---|
 | Convert raw runs to a LeRobot dataset | Done: 102 episodes, 148,371 frames (~82 min) from the AoE 2026 runs |
-| Fine-tune SmolVLA on the dataset | Done: GCP L4 run, checkpoint at step 12,000 scored on the test runs (see Changelog) |
+| Fine-tune SmolVLA on the dataset | Done: 20,000-step GCP L4 run, final checkpoint scored on the test runs (see Changelog) |
 | Closed-loop evaluation on the track | Planned |
 | Export for the Jetson (TensorRT) | Planned |
 
@@ -262,6 +262,27 @@ lerobot/.venv/bin/lerobot-train \
 ## Changelog
 
 A running log of changes to the data and training runs, newest first. Hugging Face dataset commits are on [`ditect-lab/ditect_aoe_lane`](https://huggingface.co/datasets/ditect-lab/ditect_aoe_lane/commits/main); the `v3.0` tag always points at the current version.
+
+### 2026-12-10 (later): Run finished to 20,000 steps
+
+The run was resumed from the step-12,000 checkpoint (`--resume=true`, log `full_20261209-2235_resume.log`) and finished all 20,000 steps in another 2.4 h. Validation loss kept rising (0.594 at 13k → 0.664 at 20k), but validation steering error improved a little more:
+
+| Checkpoint | Val loss | Val steering MAE, chunk (rad) | Val steering MAE, first step (rad) | Val speed MAE, chunk (m/s) |
+|---|---|---|---|---|
+| 12,000 | 0.551 | 0.0351 | 0.020 | 0.054 |
+| 16,000 | 0.628 | 0.0342 | 0.018 | 0.053 |
+| 20,000 | 0.664 | **0.0342** | **0.018** | 0.054 |
+
+16k and 20k are tied, so the final checkpoint (20,000) is the model. Test score (all 17,343 test frames). This is the second time the test runs were scored, after step 12,000 above. Both checkpoints were chosen on validation only.
+
+| Predictor | Steering MAE, chunk (rad) | Steering MAE, first step (rad) | Speed MAE, chunk (m/s) | Speed MAE, first step (m/s) |
+|---|---|---|---|---|
+| **SmolVLA, step 20,000** | **0.0398** | 0.020 | 0.041 | 0.025 |
+| SmolVLA, step 12,000 | 0.0404 | 0.021 | 0.041 | 0.026 |
+| Train-set mean action | 0.123 | 0.124 | 0.098 | 0.099 |
+| Repeat the previous frame's command | 0.053 | 0.002 | 0.023 | 0.002 |
+
+The last 8,000 steps changed test error by under 2%, so the model has converged on this data. Further gains need more or different data, not longer training.
 
 ### 2026-12-10: Full run results and test score
 

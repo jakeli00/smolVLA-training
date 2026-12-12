@@ -35,6 +35,7 @@ It should print `102 episodes, 148371 frames`.
 |---|---|
 | Convert raw runs to a LeRobot dataset | Done: 102 episodes, 148,371 frames (~82 min) from the AoE 2026 runs |
 | Fine-tune SmolVLA on the dataset | Done: 20,000-step GCP L4 run, final checkpoint scored on the test runs (see Changelog) |
+| Camera-only variant (no speed input) | Running: 16,000-step GCP L4 run started 2026-12-12 (see Changelog) |
 | Closed-loop evaluation on the track | Planned |
 | Export for the Jetson (TensorRT) | Planned |
 
@@ -71,7 +72,9 @@ It should print `102 episodes, 148371 frames`.
 ├── splits.json            # train / val / test split, by run
 ├── compute_train_stats.py # rewrites meta/stats.json from the train split only
 ├── conversion_guide.pdf   # write-up of the conversion (labeling sections are outdated)
-├── gcp/                   # setup_vm.sh, train.sh (smoke|full), eval_test.py (offline scoring)
+├── gcp/                   # make_vm.sh, setup_vm.sh, train.sh (smoke|full [camera]),
+│                          # camera_only.py + train_camera_only.py (camera-only variant),
+│                          # eval_test.py (offline scoring), report_metrics.py (accuracy breakdown)
 ├── lerobot/               # LeRobot, as a git submodule pinned to the version we use
 └── data/                  # not in git, download from Hugging Face (see "Data")
     ├── raw/               # one folder per run (E1-1022-01 ... E1-1022-40)
@@ -287,6 +290,40 @@ lerobot/.venv/bin/lerobot-train \
 ## Changelog
 
 A running log of changes to the data and training runs, newest first. Hugging Face dataset commits are on [`ditect-lab/ditect_aoe_lane`](https://huggingface.co/datasets/ditect-lab/ditect_aoe_lane/commits/main); the `v3.0` tag always points at the current version.
+
+### 2026-12-12: Camera-only run (in progress)
+
+**Question.** The first model steered better than "repeat last command" (2.3° vs 3.0° over 1.7 s), but it saw the camera frame *and* the car's measured speed. This run asks how well it steers from the camera alone.
+
+**The one change.** The speed input is replaced with zeros during training and scoring (`gcp/camera_only.py`), so the model gets no speed information and has to steer from the image. SmolVLA always expects a state input, so we zero it rather than remove it. The dataset is unchanged. Everything else matches the first run: same train/val/test split, train-only normalization stats, batch 64, same learning-rate schedule. The only other difference is 16,000 steps instead of 20,000, since the first run had levelled off by then. The vision encoder stays frozen, as in the first run, so any difference comes from removing speed alone.
+
+**How to run it.**
+```bash
+bash gcp/train.sh smoke camera   # 200-step check
+bash gcp/train.sh full camera    # 16,000 steps
+CAMERA_ONLY=1 lerobot/.venv/bin/python gcp/eval_test.py outputs/camera_full_<stamp>/checkpoints/<step>/pretrained_model val 20
+```
+A camera-only checkpoint must always be run with the patch (`CAMERA_ONLY=1`, or `import camera_only` on the car). Otherwise the model receives a real speed it never saw in training.
+
+**Compute.** New Spot L4 VM (`g2-standard-8`) in us-west1-a, created with `gcp/make_vm.sh`, since the us-east zones were out of capacity. Same setup as before.
+
+**Smoke test** (`camera_smoke_20261212-2026`, 200 steps, batch 32): training loss 0.85 → 0.49, val loss 0.370 (step 100) / 0.387 (step 200), checkpoint saved, log confirms the speed input is zeroed. That is a little higher than the first run's smoke test (0.32), as expected with less input; 200 steps is too short to judge.
+
+**Plan for scoring.** Pick the checkpoint by validation steering error, as before. Score it once on the test runs (11, 22, 27, 34). Report the same table as the first run, plus % of predictions within 2° and 5°, error on turns vs straights, and how often the predicted turn direction is right on curves.
+
+**What the result will tell us**
+
+| Camera-only steering error over 1.7 s | Meaning |
+|---|---|
+| About 2.3° (same as the first run) | Steering comes from the camera; the speed input wasn't doing the work. This is the expected result. |
+| Worse, but still under 3.0° | The camera does most of the work, but knowing its own speed helps the model time turns. |
+| 3.0° or worse | The camera alone isn't enough with a frozen vision encoder. The next step would be unfreezing it. |
+
+Speed error will likely get worse, since a single frame doesn't show how fast the car is moving. That isn't what this run is testing.
+
+| Run | Setup | Status |
+|---|---|---|
+| `camera_full_20261212-2030` | L4, batch 64, 16,000 steps, val every 1k, checkpoint every 2k, ~1.14 s/step (~5 h) | Running |
 
 ### 2026-12-10: GCP cleanup
 

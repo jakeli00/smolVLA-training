@@ -7,4 +7,5 @@ import camera_only  # noqa: E402,F401
 
 from lerobot.scripts.lerobot_train import main  # noqa: E402
 
-main()
+if __name__ == "__main__":  # data-loader workers re-import this file
+	main()

@@ -38,6 +38,31 @@ It should print `102 episodes, 148371 frames`.
 | Closed-loop evaluation on the track | Planned |
 | Export for the Jetson (TensorRT) | Planned |
 
+## Results in plain terms
+
+**Short version:** the trained model has learned to steer the car by looking at the road. It is not yet better than a simple rule at choosing speed. All numbers come from 4 recorded runs the model never saw during training. It has not driven the car yet.
+
+**What the model does.** It looks at one camera frame plus the car's current speed, and predicts what the driver will do for the next 1.7 seconds (50 steering and speed commands).
+
+**How we scored it.** We compared its predictions with what the human driver actually did, on runs 11, 22, 27 and 34, and averaged the errors. To check that the camera adds something, we compared it with two simple rules that never look at the camera:
+- *Average:* always predict the average steering and speed from the training runs.
+- *Repeat last command:* assume the driver keeps doing exactly what they did a moment ago.
+
+| | Steering error over the next 1.7 s | Steering error, very next command | Speed error over the next 1.7 s |
+|---|---|---|---|
+| **Trained SmolVLA** | **2.3°** | 1.1° | 0.041 m/s |
+| Repeat last command | 3.0° | 0.1° | 0.023 m/s |
+| Average | 7.1° | 7.1° | 0.098 m/s |
+
+**What this means**
+- **Steering works.** Looking 1.7 s ahead, the model's steering is 24% more accurate than repeating the last command and 3 times more accurate than the average. Repeating the last command can't see a turn coming; the model can, because it reads the road in the image.
+- **For the very next command, "repeat last command" wins.** Steering barely changes from one frame to the next, and the model is deliberately not shown the previous command (it learned to copy it instead of using the camera when we gave it that).
+- **Speed isn't learned yet.** The driver mostly holds one speed per run, so copying the last speed beats the model.
+- **More training won't help much.** Going from 12,000 to 20,000 training steps improved steering by under 2%. Better results will need more or different data, or changes to the model setup.
+- **Not measured yet:** how it drives on the real track, where its own small errors can build up, and how fast it runs on the Jetson. SmolVLA before fine-tuning was also not scored. It was built to output robot-arm joint angles, so its output for this car is not meaningful.
+
+**Data use.** Every recorded run was used, split by whole run so no run appears in two sets: 77% of frames to train the model, 11% (validation) to pick the best checkpoint, and 12% (test) only for the final score above. Details are in [Data splits](#data-splits) and the [Changelog](#changelog).
+
 ## Repository structure
 
 ```
@@ -262,6 +287,10 @@ lerobot/.venv/bin/lerobot-train \
 ## Changelog
 
 A running log of changes to the data and training runs, newest first. Hugging Face dataset commits are on [`ditect-lab/ditect_aoe_lane`](https://huggingface.co/datasets/ditect-lab/ditect_aoe_lane/commits/main); the `v3.0` tag always points at the current version.
+
+### 2026-12-10: GCP cleanup
+
+After the run finished, the step-12,000 and step-20,000 checkpoints, training logs and score files were copied to `outputs/gcp_full_20261209/` (outside git). The VM `smolvla-train` and its 150 GB disk were then deleted, so nothing on the project keeps billing. The Cloud NAT routers and firewall rule were kept: they cost nothing without a VM, and keep `gcp/setup_vm.sh` working for the next run. Total compute for the smoke test and the full run was about 7.5 GPU-hours on a Spot L4, a few dollars of the $100 education credit.
 
 ### 2026-12-10 (later): Run finished to 20,000 steps
 

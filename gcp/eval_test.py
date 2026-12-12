@@ -4,7 +4,7 @@ For every frame, the model predicts the next 50 actions (steering rad, speed m/s
 Errors are compared with two baselines that never look at the camera:
   train mean  - always predict the train-set mean action
   hold last   - repeat the command sent one frame earlier for all 50 steps
-Usage: lerobot/.venv/bin/python gcp/eval_test.py CHECKPOINT_DIR [test|val] [STRIDE]
+Usage: [CAMERA_ONLY=1] lerobot/.venv/bin/python gcp/eval_test.py CHECKPOINT_DIR [test|val] [STRIDE]
 """
 import json
 import sys
@@ -13,6 +13,12 @@ from pathlib import Path
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
+
+import os
+
+if os.environ.get("CAMERA_ONLY") == "1":  # camera-only checkpoints need the zero-state patch
+	sys.path.insert(0, str(Path(__file__).parent))
+	import camera_only  # noqa: F401
 
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 from lerobot.policies import make_pre_post_processors
@@ -45,6 +51,7 @@ loader = DataLoader(torch.utils.data.Subset(ds, idx), batch_size=64, num_workers
 
 err = {"model": [], "train_mean": [], "hold_last": []}
 masks = []
+saved = {"pred": [], "target": [], "hold": [], "valid": [], "episode": [], "frame": []}
 for batch in loader:
 	full = batch["action"].float()  # (B, 1+H, 2): index 0 is the previous frame's command
 	pad = batch["action_is_pad"]
@@ -58,6 +65,9 @@ for batch in loader:
 		pred = post(policy.predict_action_chunk(pre(batch))).float().cpu()[:, :H, :2]
 	hold = full[:, :1].expand(-1, H, -1)
 	err["model"].append((pred - target).abs())
+	for k, v in (("pred", pred), ("target", target), ("hold", hold), ("valid", valid & prev_ok[:, None]),
+			("episode", batch["episode_index"]), ("frame", batch["frame_index"])):
+		saved[k].append(v.numpy())
 	err["train_mean"].append((train_mean - target).abs())
 	err["hold_last"].append((hold - target).abs())
 	masks.append(valid & prev_ok[:, None])
@@ -76,3 +86,6 @@ for name, e in err.items():
 	}
 print(json.dumps(out, indent=2))
 json.dump(out, open(ckpt.parent.parent / f"eval_{split}_{ckpt.parent.name}.json", "w"), indent=2)
+# per-frame predictions, for computing other metrics offline
+np.savez_compressed(ckpt.parent.parent / f"pred_{split}_{ckpt.parent.name}.npz",
+	train_mean=train_mean.numpy(), **{k: np.concatenate(v) for k, v in saved.items()})

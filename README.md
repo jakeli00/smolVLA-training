@@ -35,7 +35,7 @@ It should print `102 episodes, 148371 frames`.
 |---|---|
 | Convert raw runs to a LeRobot dataset | Done: 102 episodes, 148,371 frames (~82 min) from the AoE 2026 runs |
 | Fine-tune SmolVLA on the dataset | Done: 20,000-step GCP L4 run, final checkpoint scored on the test runs (see Changelog) |
-| Camera-only variant (no speed input) | Running: 16,000-step GCP L4 run started 2026-12-12 (see Changelog) |
+| Camera-only variant (no speed input) | Done: 16,000-step GCP L4 run; steers almost as well from the camera alone (2.4° vs 2.3°, see Changelog) |
 | Closed-loop evaluation on the track | Planned |
 | Export for the Jetson (TensorRT) | Planned |
 
@@ -62,6 +62,20 @@ It should print `102 episodes, 148371 frames`.
 - **More training won't help much.** Going from 12,000 to 20,000 training steps improved steering by under 2%. Better results will need more or different data, or changes to the model setup.
 - **Not measured yet:** how it drives on the real track, where its own small errors can build up, and how fast it runs on the Jetson. SmolVLA before fine-tuning was also not scored. It was built to output robot-arm joint angles, so its output for this car is not meaningful.
 
+**Does it need the speed input? No, it steers from the camera.** A second run hid the speed from the model completely, so it saw only the camera frame. On the same test runs:
+
+| | Steering error over 1.7 s | Predictions within 2° | Predictions within 5° | Error on turns | Right turn direction on curves |
+|---|---|---|---|---|---|
+| With speed (first run) | 2.3° | 64% | 89% | 2.5° | 97% |
+| **Camera only** | **2.4°** | 62% | 89% | 2.5° | 97% |
+| Repeat last command | 3.0° | 56% | 79% | 3.0° | 94% |
+
+On turns the two models are equally accurate, so the steering comes from reading the road in the image. Knowing its speed helps a little only for the very next command and on straights. As expected, the camera-only model is worse at speed (0.067 vs 0.041 m/s), because one frame doesn't show how fast the car is going.
+
+![Steering error vs how far ahead it predicts](docs/steering_error_vs_horizon.png)
+
+Both models start worse than "repeat last command" for the very next command, but pass it at about 0.55 s ahead. By 1.7 s ahead their error is about half.
+
 **Data use.** Every recorded run was used, split by whole run so no run appears in two sets: 77% of frames to train the model, 11% (validation) to pick the best checkpoint, and 12% (test) only for the final score above. Details are in [Data splits](#data-splits) and the [Changelog](#changelog).
 
 ## Repository structure
@@ -74,7 +88,9 @@ It should print `102 episodes, 148371 frames`.
 ├── conversion_guide.pdf   # write-up of the conversion (labeling sections are outdated)
 ├── gcp/                   # make_vm.sh, setup_vm.sh, train.sh (smoke|full [camera]),
 │                          # camera_only.py + train_camera_only.py (camera-only variant),
-│                          # eval_test.py (offline scoring), report_metrics.py (accuracy breakdown)
+│                          # eval_test.py (offline scoring), report_metrics.py (accuracy breakdown),
+│                          # plot_compare.py (two-run chart)
+├── docs/                  # charts used in this README
 ├── lerobot/               # LeRobot, as a git submodule pinned to the version we use
 └── data/                  # not in git, download from Hugging Face (see "Data")
     ├── raw/               # one folder per run (E1-1022-01 ... E1-1022-40)
@@ -291,7 +307,7 @@ lerobot/.venv/bin/lerobot-train \
 
 A running log of changes to the data and training runs, newest first. Hugging Face dataset commits are on [`ditect-lab/ditect_aoe_lane`](https://huggingface.co/datasets/ditect-lab/ditect_aoe_lane/commits/main); the `v3.0` tag always points at the current version.
 
-### 2026-12-12: Camera-only run (in progress)
+### 2026-12-12: Camera-only run
 
 **Question.** The first model steered better than "repeat last command" (2.3° vs 3.0° over 1.7 s), but it saw the camera frame *and* the car's measured speed. This run asks how well it steers from the camera alone.
 
@@ -323,7 +339,57 @@ Speed error will likely get worse, since a single frame doesn't show how fast th
 
 | Run | Setup | Status |
 |---|---|---|
-| `camera_full_20261212-2030` | L4, batch 64, 16,000 steps, val every 1k, checkpoint every 2k, ~1.14 s/step (~5 h) | Running |
+| `camera_full_20261212-2030` | L4, batch 64, 16,000 steps, val every 1k, checkpoint every 2k, ~1.11 s/step (~5 h 50 min) | Done, no preemption |
+
+**Result: steering comes from the camera.** The camera-only model's steering error over 1.7 s is 2.37° against 2.28° for the first run (4% worse), which falls in the first row of the table above. On turns the two are the same (2.48° vs 2.47°) and both get the turn direction right on 97% of curves. The small gap comes from the very next command (1.29° vs 1.13°) and straights (1.99° vs 1.86°), where knowing the speed helps a little. Speed error rose from 0.041 to 0.067 m/s, now worse than repeating the last speed (0.023 m/s), as predicted.
+
+**Validation (picks the checkpoint).** Every 20th frame of the 4 validation runs, steering error over the 50-step chunk:
+
+| Step | 2k | 4k | 6k | **8k** | 10k | 12k | 14k | 16k |
+|---|---|---|---|---|---|---|---|---|
+| Steering (rad) | 0.0411 | 0.0407 | 0.0376 | **0.0352** | 0.0358 | 0.0360 | 0.0355 | 0.0355 |
+
+Step 8,000 was picked. Steps 10k-16k are within 2% of it, so the model levels off after about 8k. The first run's best was 0.0342. As in the first run, the flow-matching val loss rose after step 3k (0.351 to 0.710) while the steering error kept improving, so val loss is again a poor guide to checkpoint choice.
+
+**Test (scored once, every frame, 17,343 frames).** The first run's step-20,000 checkpoint was re-scored with the same script for the new metrics. It was not re-selected, and its main numbers matched its earlier test score exactly.
+
+| Steering | With speed (run 1, 20k) | Camera only (8k) | Repeat last command | Average |
+|---|---|---|---|---|
+| Error over 1.7 s | 2.28° | 2.37° | 3.01° | 7.07° |
+| Error, very next command | 1.13° | 1.29° | 0.13° | 7.11° |
+| Error, 1.7 s ahead (step 50) | 2.96° | 3.18° | 5.50° | 7.05° |
+| Within 2° (all 50 steps) | 63.6% | 61.8% | 56.1% | 10.0% |
+| Within 5° (all 50 steps) | 89.4% | 89.1% | 78.9% | 28.3% |
+| Error on turns (target over 0.1 rad, 57% of frames) | 2.47° | 2.48° | 3.00° | 8.31° |
+| Error on straights (under 0.02 rad, 10% of frames) | 1.86° | 1.99° | 2.75° | 5.04° |
+| Right turn direction on curves | 97.1% | 97.2% | 94.2% | 88.3% |
+| R² over 1.7 s | 0.77 | 0.77 | 0.64 | 0.00 |
+| **Speed** error over 1.7 s | 0.041 m/s | 0.067 m/s | 0.023 m/s | 0.098 m/s |
+
+Error by how far ahead it predicts (steering, degrees):
+
+| Steps ahead (s) | 1 (0.03) | 10 (0.33) | 20 (0.67) | 30 (1.0) | 40 (1.33) | 50 (1.67) |
+|---|---|---|---|---|---|---|
+| With speed | 1.13 | 1.74 | 2.23 | 2.54 | 2.76 | 2.96 |
+| Camera only | 1.29 | 1.76 | 2.27 | 2.62 | 2.91 | 3.18 |
+| Repeat last command | 0.13 | 1.29 | 2.51 | 3.63 | 4.64 | 5.50 |
+
+Both models beat "repeat last command" from about 0.55 s ahead onward. By 1.7 s ahead they are 42-46% more accurate.
+
+Per test run (steering error over 1.7 s, degrees):
+
+| Run | With speed | Camera only | Repeat last command |
+|---|---|---|---|
+| 11 | 1.75 | 1.90 | 2.31 |
+| 22 | 1.63 | 1.62 | 2.05 |
+| 27 | 3.06 | 3.20 | 4.34 |
+| 34 | 2.16 | 2.21 | 2.66 |
+
+Run 27 is the hardest for every method, including the simple rules, so it is a harder run rather than a model failure.
+
+**What this means for next steps.** Since the camera already carries the steering signal, the next gains should come from the camera side: unfreezing the vision encoder with color-only augmentation, or predicting the path from `/odom` pose instead of raw commands. Neither is started. For speed, giving the model two frames or a short history would let it see motion; for now the car can take speed from a simple controller.
+
+**Files.** `gcp/report_metrics.py PRED_NPZ [OUT_DIR] [LABEL]` makes the extra metrics and a per-run chart from the `pred_test_*.npz` file that `eval_test.py` saves. It needs matplotlib in the venv (`uv pip install --python lerobot/.venv/bin/python matplotlib`). `gcp/plot_compare.py` draws the two-run chart above (`docs/steering_error_vs_horizon.png`). Checkpoint, logs and metrics are kept locally in `outputs/gcp_camera_20261212/` (not in git). The VM was deleted after the run.
 
 ### 2026-12-10: GCP cleanup
 

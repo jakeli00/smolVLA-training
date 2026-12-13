@@ -1,6 +1,6 @@
 """Accuracy-style metrics from the per-frame predictions saved by eval_test.py.
 
-Usage: python gcp/report_metrics.py PRED_NPZ [OUT_DIR]
+Usage: python gcp/report_metrics.py PRED_NPZ [OUT_DIR] [MODEL_LABEL]
 Writes metrics.json and error_vs_horizon.png to OUT_DIR (default: next to the npz).
 """
 import json
@@ -11,6 +11,8 @@ import numpy as np
 
 npz = Path(sys.argv[1])
 out_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else npz.parent
+out_dir.mkdir(parents=True, exist_ok=True)
+model_label = sys.argv[3] if len(sys.argv) > 3 else "SmolVLA"
 d = np.load(npz)
 pred, target, hold, valid = d["pred"], d["target"], d["hold"], d["valid"]
 mean = np.broadcast_to(d["train_mean"], target.shape)
@@ -81,7 +83,7 @@ import matplotlib.pyplot as plt
 
 t = (np.arange(H) + 1) / 30
 fig, ax = plt.subplots(figsize=(6, 3.6), dpi=160)
-for name, label, c in (("SmolVLA", "SmolVLA (camera + speed)", "#2563eb"),
+for name, label, c in (("SmolVLA", model_label, "#2563eb"),
 		("hold_last", "Repeat last command", "#d97706"), ("train_mean", "Train-set mean", "#9ca3af")):
 	ax.plot(t, curve[name], label=label, color=c, lw=2)
 ax.set_xlabel("Time ahead (s)")
